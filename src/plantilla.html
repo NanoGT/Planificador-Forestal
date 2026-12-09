@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planificador forestal: Cerro Las Espinas</title>
+<meta name="description" content="Ejemplo interactivo: diseño de una plantación forestal que equilibra protección del suelo y eficiencia operativa, sobre el padrón 30305 (Cerro Las Espinas, Maldonado).">
+<meta property="og:title" content="Planificador forestal: ejemplo Cerro Las Espinas">
+<meta property="og:description" content="Mové los controles y mirá cómo cambia el diseño de la plantación, el riesgo de erosión y la eficiencia operativa.">
+<meta name="theme-color" content="#f8f9f5">
+<meta name="apple-mobile-web-app-title" content="Planificador">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Plan: mundo de plano topográfico de campo. El mapa es el protagonista; dos colores de objetivo:
+   suelo (humus/ocre) y operación (azul acero). Layout: riel de controles | mapa | indicadores; escenarios abajo. */
+:root{
+  --paper:#eceee8; --panel:#f8f9f5; --ink:#1d2621; --muted:#5d675f; --line:#cdd2c7;
+  --soil:#94561c; --soil-soft:#f1e4d3; --ops:#2c5a84; --ops-soft:#dde7f1;
+  --risk:#b3261e; --ok:#3b7a3d; --flat:#6f86a0; --focus:#2c5a84;
+  --f-disp:"Barlow Semi Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mapbg:#e4e7df;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --paper:#161b18; --panel:#1e2420; --ink:#e3e8e2; --muted:#9aa59c; --line:#323b35;
+  --soil:#d39a5c; --soil-soft:#3a2c1e; --ops:#7fa9d3; --ops-soft:#1f2c3a;
+  --risk:#ef6b5f; --ok:#79b97a; --flat:#93a8c0; --focus:#7fa9d3; --mapbg:#232a25; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --paper:#161b18; --panel:#1e2420; --ink:#e3e8e2; --muted:#9aa59c; --line:#323b35;
+  --soil:#d39a5c; --soil-soft:#3a2c1e; --ops:#7fa9d3; --ops-soft:#1f2c3a;
+  --risk:#ef6b5f; --ok:#79b97a; --flat:#93a8c0; --focus:#7fa9d3; --mapbg:#232a25; color-scheme:dark;}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+button,.chip,input[type=range],select{touch-action:manipulation}
+body{background:var(--paper);color:var(--ink);font:15px/1.45 var(--f-body);font-variant-numeric:tabular-nums}
+h1,h2,h3{font-family:var(--f-disp);font-weight:600;margin:0;text-wrap:balance;letter-spacing:.01em}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.app{display:grid;grid-template-columns:330px minmax(0,1fr) 340px;grid-template-rows:auto minmax(560px,1fr) auto;
+  grid-template-areas:"top top top" "ctl map ind" "scn scn scn";min-height:100%;gap:0}
+header{grid-area:top;display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:22px}
+header .predio{color:var(--muted);font-size:14px}
+header .sp{flex:1}
+.presets{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.presets span{color:var(--muted);font-size:13px;margin-right:2px}
+.btn{border:1px solid var(--line);background:var(--panel);padding:6px 12px;border-radius:6px;cursor:pointer;font-weight:500;font-size:14px}
+.btn:hover{border-color:var(--ink)}
+.btn.primary{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.btn.soil{border-color:var(--soil);color:var(--soil)} .btn.ops{border-color:var(--ops);color:var(--ops)}
+.btn:disabled{opacity:.45;cursor:default}
+
+/* controles */
+.ctl{grid-area:ctl;padding:16px 18px 24px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:22px;overflow:auto}
+.ctl .intro{font-size:13.5px;color:var(--muted);margin:0}
+.sl{display:flex;flex-direction:column;gap:6px}
+.sl h2{font-size:17px}
+.sl p.d{margin:0;font-size:13px;color:var(--muted)}
+.sl .ends{display:flex;justify-content:space-between;font-size:12.5px;font-weight:500}
+.sl .ends .l{color:var(--soil)} .sl .ends .r{color:var(--ops)}
+.sl.k2 .ends .l,.sl.k2 .ends .r{color:var(--muted)}
+.sl.k4 .ends .l{color:var(--ops)} .sl.k4 .ends .r{color:var(--soil)}
+.sl.k1 .ends .l{color:var(--ops)} .sl.k1 .ends .r{color:var(--soil)}
+.sl.k3 .ends .l{color:var(--ops)} .sl.k3 .ends .r{color:var(--soil)}
+.sl .pv{font-size:12.5px;color:var(--muted);background:var(--paper);border-radius:4px;padding:5px 8px;line-height:1.4}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;cursor:pointer;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--ops),var(--line) 50%,var(--soil))}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--ops),var(--line) 50%,var(--soil))}
+.k2 input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(90deg,var(--line),var(--muted))}
+.k2 input[type=range]::-moz-range-track{background:linear-gradient(90deg,var(--line),var(--muted))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:var(--panel);border:2px solid var(--ink);margin-top:-7px;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--panel);border:2px solid var(--ink)}
+.ticks{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:-4px;padding:0 4px}
+
+/* mapa */
+.mapwrap{grid-area:map;position:relative;background:var(--mapbg);min-height:480px;overflow:hidden}
+#map{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+#map.drag{cursor:grabbing}
+.mapbar{position:absolute;left:12px;top:12px;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100% - 150px)}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px;cursor:pointer;user-select:none}
+.chip input{margin:0;accent-color:var(--ink)}
+.chip select{border:0;background:transparent;font-size:13px;padding:0;cursor:pointer}
+.legend{position:absolute;left:12px;bottom:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;display:grid;grid-template-columns:auto auto;gap:3px 14px}
+.legend.off{display:none}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.legend i.sq{height:10px;width:12px}
+.status{position:absolute;right:12px;top:12px;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--muted)}
+.status.busy::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--soil);margin-right:7px;animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.status.busy::before{animation:none}}
+.zoom{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:4px}
+.zoom button{width:32px;height:32px;border-radius:6px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-size:16px;line-height:1}
+.tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12.5px;box-shadow:0 4px 14px rgba(0,0,0,.15);min-width:190px;display:none;z-index:5}
+.tip b{font-family:var(--f-disp);font-size:14px}
+.tip table{border-collapse:collapse;margin-top:4px}
+.tip td{padding:1px 0}.tip td:last-child{text-align:right;padding-left:12px}
+
+/* indicadores */
+.ind{grid-area:ind;border-left:1px solid var(--line);padding:16px 18px 24px;overflow:auto;display:flex;flex-direction:column;gap:18px;background:var(--panel)}
+.lectura{font-size:14px;line-height:1.45;border-left:3px solid var(--ink);padding:2px 0 2px 10px;margin:0}
+.grp h3{font-size:16px;display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.grp h3::before{content:"";width:10px;height:10px;border-radius:2px;background:currentColor}
+.grp.soil h3{color:var(--soil)} .grp.ops h3{color:var(--ops)} .grp.area h3{color:var(--ink)}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.kpi{border:1px solid var(--line);border-radius:6px;padding:8px 10px;background:var(--panel)}
+.grp.soil .kpi.main{background:var(--soil-soft);border-color:transparent}
+.grp.ops .kpi.main{background:var(--ops-soft);border-color:transparent}
+.kpi.wide{grid-column:1/-1}
+.kpi.wide .lab{min-height:0}
+.kpi .lab{font-size:12.5px;color:var(--muted);line-height:1.25;min-height:2.5em}
+.kpi .val{font-family:var(--f-disp);font-size:26px;font-weight:600;line-height:1.1}
+.kpi .val small{font-size:14px;font-weight:500;color:var(--muted);margin-left:2px}
+.kpi .dl{font-size:12px;font-weight:500;color:var(--muted)}
+.dl.good{color:var(--ok)} .dl.bad{color:var(--risk)}
+.bar{display:flex;height:10px;border-radius:3px;overflow:hidden;background:var(--line);margin:6px 0 4px}
+.bar span{display:block;height:100%}
+.exl{display:grid;grid-template-columns:auto 1fr auto;gap:2px 8px;font-size:12.5px;align-items:center}
+.exl i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.exl .n{text-align:right;color:var(--muted)}
+
+/* escenarios */
+.scn{grid-area:scn;border-top:1px solid var(--line);padding:18px 20px 28px;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:24px;background:var(--paper)}
+.scn h2{font-size:19px}
+.scn .hd{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px}
+.scn .hd p{margin:0;color:var(--muted);font-size:13.5px;flex-basis:100%}
+.tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+table.cmp{border-collapse:collapse;width:100%;font-size:13.5px}
+table.cmp th,table.cmp td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+table.cmp th:first-child,table.cmp td:first-child{text-align:left;position:sticky;left:0;background:var(--panel)}
+table.cmp thead th{font-family:var(--f-disp);font-weight:600;font-size:14px;vertical-align:bottom}
+table.cmp thead th .sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:middle}
+table.cmp td.best{font-weight:600}
+table.cmp td.best::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);margin-left:5px;vertical-align:middle}
+table.cmp tr.sec td{font-family:var(--f-disp);font-weight:600;text-align:left;padding-top:10px}
+table.cmp tr.sec.soil td{color:var(--soil)} table.cmp tr.sec.ops td{color:var(--ops)}
+.colbtns{display:flex;gap:4px;justify-content:flex-end;margin-top:3px}
+.colbtns button{border:0;background:none;color:var(--muted);font-size:12px;cursor:pointer;padding:0 2px;text-decoration:underline}
+.chartbox{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:10px}
+.chartbox .hd2{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+#trade{width:100%;height:300px;display:block}
+.empty{padding:16px;color:var(--muted);font-size:13.5px}
+details.about{grid-column:1/-1;font-size:13.5px;color:var(--muted)}
+details.about summary{cursor:pointer;color:var(--ink);font-weight:500}
+details.about p,details.about ul{max-width:80ch}
+.zt{width:100%;border-collapse:collapse;font-size:12.5px}
+.zt th,.zt td{padding:3px 4px;border-bottom:1px solid var(--line);text-align:right}
+.zt th:first-child,.zt td:first-child{text-align:left}
+.zt tr{cursor:pointer}.zt tr:hover td{background:var(--paper)}
+.pill{display:inline-block;border-radius:999px;padding:0 6px;font-size:11.5px;font-weight:600}
+.pill.r{background:var(--risk);color:#fff}.pill.o{background:var(--ok);color:#fff}.pill.f{background:var(--flat);color:#fff}
+.file{position:relative;overflow:hidden}
+.file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.badge{font-size:12.5px;font-weight:600;color:var(--soil);background:var(--soil-soft);border-radius:999px;padding:2px 10px}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);padding:0;width:min(620px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto}
+dialog::backdrop{background:rgba(20,26,22,.45)}
+#dlgForm{display:flex;flex-direction:column;gap:14px;padding:20px 22px}
+#dlgForm h2{font-size:21px}
+.note{margin:0;color:var(--muted);font-size:13.5px}
+.fld{display:flex;flex-direction:column;gap:4px}
+.fld label,.fld summary{font-weight:600;font-size:14px}
+.fld summary{cursor:pointer}
+details.fld[open]{gap:12px}
+.fld input[type=text],.fld select{border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--paper)}
+.fld input[type=file]{font-size:13.5px}
+.hint{font-size:12.5px;color:var(--muted)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.msg{margin:0;font-size:13.5px;min-height:1.4em;color:var(--muted)}
+.msg.err{color:var(--risk)}
+.acts{display:flex;gap:8px;align-items:center;justify-content:flex-end}
+.acts .hint{flex:1}
+@media (max-width:560px){.row2{grid-template-columns:1fr}.acts{flex-wrap:wrap}}
+@media (pointer:coarse){
+  input[type=range]{height:40px}
+  input[type=range]::-webkit-slider-thumb{width:28px;height:28px;margin-top:-11px}
+  input[type=range]::-moz-range-thumb{width:24px;height:24px}
+  .chip{padding:7px 12px}
+  .chip select,.fld input[type=text],.fld select,#yMetric{font-size:16px}
+  .zoom button{width:42px;height:42px;font-size:18px}
+  .colbtns button{font-size:14px;padding:4px 6px}
+}
+
+@media (max-width:1180px){
+  .app{grid-template-columns:300px minmax(0,1fr);grid-template-areas:"top top" "ctl map" "ind ind" "scn scn"}
+  .ind{border-left:0;border-top:1px solid var(--line)}
+  .ind .kpis{grid-template-columns:repeat(4,1fr)}
+}
+@media (max-width:760px){
+  .app{grid-template-columns:1fr;grid-template-areas:"top" "map" "ctl" "ind" "scn";grid-template-rows:auto auto auto auto auto}
+  .mapwrap{position:sticky;top:0;z-index:4;height:50vh;height:50svh;min-height:300px;border-bottom:1px solid var(--line);box-shadow:0 4px 10px rgba(0,0,0,.12)}
+  .mapbar{flex-wrap:nowrap;overflow-x:auto;max-width:calc(100% - 24px);scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .mapbar::-webkit-scrollbar{display:none}
+  .chip{white-space:nowrap;flex:none}
+  .status{top:auto;bottom:12px;right:auto;left:50%;transform:translateX(-50%);white-space:nowrap}
+  .legend{bottom:56px;font-size:11px}
+  header{gap:8px 12px;padding:10px 16px}
+  header h1{font-size:19px}
+  header .sp{display:none}
+  .presets{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:none}
+  .presets::-webkit-scrollbar{display:none}
+  .presets .btn,#openDlg{flex:none;padding:6px 10px;font-size:13.5px}
+  .presets span{display:none}
+  .tip{min-width:0;max-width:calc(100% - 16px);font-size:12px;padding:6px 8px}
+  .ctl{border-right:0}
+  .ind .kpis{grid-template-columns:1fr 1fr}
+  .scn{grid-template-columns:1fr;padding:16px}
+  header{padding:10px 16px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Planificador de área efectiva</h1>
+    <span class="predio" id="predioName">Cargando…</span><span class="badge">Ejemplo con datos reales</span>
+    <span class="sp"></span>
+    <div class="presets" role="group" aria-label="Puntos de partida">
+      <span>Empezar desde:</span>
+      <button class="btn soil" data-preset="suelo">Prioridad suelo</button>
+      <button class="btn" data-preset="equilibrio">Equilibrio</button>
+      <button class="btn ops" data-preset="operacion">Prioridad operación</button>
+    </div>
+    <button class="btn" id="openDlg">Cambiar predio…</button>
+  </header>
+
+  <aside class="ctl" aria-label="Parámetros del modelo">
+    <p class="intro">Mové los controles y mirá cómo cambia el diseño. A la izquierda de cada control se favorece la operación (azul) y a la derecha la protección del suelo (ocre).</p>
+    <div id="sliders"></div>
+  </aside>
+
+  <section class="mapwrap" aria-label="Mapa del diseño propuesto">
+    <canvas id="map"></canvas>
+    <div class="mapbar">
+      <label class="chip"><input type="checkbox" id="lyFilas" checked>Filas</label>
+      <label class="chip"><input type="checkbox" id="lyZonas" checked>Zonas:
+        <select id="colorBy" aria-label="Color de zonas"><option value="zona">por zona</option><option value="riesgo">por % en riesgo</option></select></label>
+      <label class="chip"><input type="checkbox" id="lyExcl" checked>Exclusiones</label>
+      <label class="chip"><input type="checkbox" id="lyCurvas" checked>Curvas 1 m</label>
+      <label class="chip"><input type="checkbox" id="lyCortes" checked>Cortes</label>
+      <label class="chip"><input type="checkbox" id="lyLeyenda" checked>Leyenda</label>
+    </div>
+    <div class="status" id="status">Preparando el terreno…</div>
+    <div class="legend" id="legend"></div>
+    <div class="zoom"><button id="zin" aria-label="Acercar">+</button><button id="zout" aria-label="Alejar">−</button><button id="zfit" aria-label="Ver todo el predio">⤢</button></div>
+    <div class="tip" id="tip"></div>
+  </section>
+
+  <aside class="ind" aria-label="Indicadores">
+    <p class="lectura" id="lectura">Calculando el escenario de referencia…</p>
+    <div class="grp soil"><h3>Protección del suelo</h3><div class="kpis" id="kSoil"></div></div>
+    <div class="grp ops"><h3>Eficiencia operativa</h3><div class="kpis" id="kOps"></div></div>
+    <div class="grp area"><h3>Superficie</h3><div class="kpis" id="kArea"></div>
+      <div class="bar" id="exBar"></div><div class="exl" id="exList"></div></div>
+    <details><summary style="cursor:pointer;font-weight:500">Detalle por zona</summary><div id="zonas" style="margin-top:8px;overflow-x:auto"></div></details>
+  </aside>
+
+  <section class="scn" aria-label="Escenarios">
+    <div>
+      <div class="hd">
+        <h2>Comparar escenarios</h2>
+        <button class="btn primary" id="saveBtn">Guardar escenario actual</button>
+        <p>Guardá hasta 5 escenarios. El punto verde marca el mejor valor de cada fila; “Cargar” vuelve a poner los controles de ese escenario.</p>
+      </div>
+      <div class="tblwrap" id="cmp"><div class="empty">Todavía no guardaste escenarios. La columna “Actual” muestra el diseño que estás viendo.</div></div>
+    </div>
+    <div>
+      <div class="hd">
+        <h2>Suelo frente a operación</h2>
+        <button class="btn" id="sweepBtn">Explorar combinaciones</button>
+        <p>Cada punto es un diseño. Abajo y a la izquierda hay menos riesgo; arriba, mejor operación. “Explorar combinaciones” corre 25 diseños variando el ajuste al relieve y la corrección por erosión, y marca los que no pierden en ambos ejes contra otro.</p>
+      </div>
+      <div class="chartbox">
+        <div class="hd2"><span>Eje vertical:</span>
+          <select id="yMetric" aria-label="Indicador del eje vertical">
+            <option value="largo_medio">Largo medio de fila (m)</option>
+            <option value="n_zonas">Zonas de laboreo (menos es mejor)</option>
+            <option value="cabeceras_ha">Cabeceras por ha (menos es mejor)</option>
+            <option value="A_efectiva">Área efectiva (ha)</option>
+          </select></div>
+        <svg id="trade" role="img" aria-label="Gráfico de riesgo de erosión frente a indicador operativo"></svg>
+      </div>
+    </div>
+    <details class="about">
+      <summary>Cómo funciona el modelo</summary>
+      <p>El modelo trabaja sobre el modelo digital del terreno (celda de 2,5 m) y aplica, en este orden: retiros legales a linderos (12 m, 25 m al sur) y al bosque nativo (20 m), exclusión de laderas no mecanizables, fajas empastadas en las vías de escurrimiento y pasillos sobre las divisorias. Después divide el área en zonas según la dirección de la pendiente (criterio espina de pescado), corrige con cortes rectos las zonas donde las filas no pueden seguir la curva de nivel y traza filas paralelas cada 3,5 m dentro de cada zona.</p>
+      <p>Cada fila se evalúa con el criterio de laboreo en contorno del USDA-NRCS (normas 330 y 331, base de la USLE/RUSLE que usa Uruguay): la pendiente a lo largo de la fila no debe superar la mitad de la pendiente de la ladera ni el 4 %. Una fila queda en riesgo cuando tiene un tramo continuo que supera esa tolerancia. Las plantas se cuentan con marco de 3,5 × 2 m.</p>
+      <p>Datos del ejemplo: padrón 30305 (Maldonado); Modelo Digital del Terreno de IDE Uruguay (2,5 m, vuelo 2017–2019); cartografía de bosque nativo del padrón. Es una herramienta de planificación: el diseño definitivo se ajusta en gabinete y en campo.</p>
+      <p>También podés probar con otro predio: “Cambiar predio…” y subí el contorno (shapefile, GeoJSON, KML o KMZ) y el MDT en GeoTIFF.</p>
+    </details>
+  </section>
+</div>
+
+<dialog id="dlg" aria-labelledby="dlgT">
+  <form id="dlgForm" method="dialog">
+    <h2 id="dlgT">Cambiar predio</h2>
+    <p class="note">Subí el contorno del predio y el MDT. Todo se procesa en tu navegador: los archivos no salen de tu computadora.</p>
+    <div class="fld"><label for="inContorno">Contorno del predio</label>
+      <input type="file" id="inContorno" multiple>
+      <span class="hint">Shapefile en .zip (o .shp, .dbf y .prj elegidos juntos), GeoJSON, KML o KMZ. Si tiene varios padrones se unen; los linderos entre ellos no llevan retiro.</span></div>
+    <div class="fld"><label for="inMdt">MDT</label>
+      <input type="file" id="inMdt" accept=".tif,.tiff,image/tiff">
+      <span class="hint">GeoTIFF proyectado en metros (por ejemplo, el MDT IDEuy de 2,5 m en UTM 21S). Alcanza con que cubra el predio.</span></div>
+    <details class="fld"><summary>Capas opcionales</summary>
+      <div class="fld"><label for="inCursos">Cursos de agua</label><input type="file" id="inCursos" multiple>
+        <span class="hint">Si no la cargás, las vías de escurrimiento se calculan con el MDT (aporte ≥ 5 ha, faja empastada de 5 m por lado).</span></div>
+      <div class="fld"><label for="inNativo">Bosque nativo</label><input type="file" id="inNativo" multiple></div>
+    </details>
+    <div class="row2">
+      <div class="fld"><label for="inNombre">Nombre del predio</label><input type="text" id="inNombre" placeholder="Se toma del archivo"></div>
+      <div class="fld"><label for="inCell">Celda de cálculo</label><select id="inCell"><option value="auto">Automática</option><option value="2.5">2,5 m</option><option value="5">5 m</option><option value="10">10 m</option></select>
+        <span class="hint">Automática: 2,5 m hasta 150 ha, 5 m hasta 600 ha, 10 m más.</span></div>
+    </div>
+    <div class="fld"><label for="inCrs">Sistema de coordenadas del MDT</label><select id="inCrs"></select>
+      <span class="hint">El contorno y las capas se reproyectan a este sistema.</span></div>
+    <p class="msg" id="dlgErr" role="status"></p>
+    <div class="acts"><span class="hint"></span>
+      <button type="button" class="btn" id="dlgCancel">Cancelar</button><button type="submit" class="btn primary" id="dlgGo">Cargar predio</button></div>
+  </form>
+</dialog>
+
+<script type="text/plain" id="engine-src"><!-- @motor --></script>
+<script type="application/json" id="datos"><!-- @datos --></script>
+<script><!-- @app --></script>
+</body>
+</html>

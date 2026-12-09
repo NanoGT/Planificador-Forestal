@@ -1,0 +1,16 @@
+name: Pruebas
+on: [push, pull_request]
+jobs:
+  motor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prueba de regresión del motor
+        run: node tests/test_motor.js
+      - name: index.html armado con las fuentes actuales
+        run: |
+          python3 build.py
+          git diff --exit-code index.html || (echo "index.html no coincide con src/: correr python build.py y subirlo" && exit 1)

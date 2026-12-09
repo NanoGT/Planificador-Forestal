@@ -17,3 +17,24 @@ Herramienta interactiva para diseñar una plantación forestal buscando el equil
 - Cartografía de bosque nativo del padrón.
 
 Todo el cálculo corre en el navegador (también en celulares). La página es un único archivo `index.html`.
+
+## Desarrollo
+
+El `index.html` publicado se arma a partir de las fuentes; no se edita a mano.
+
+| Carpeta / archivo | Contenido |
+|---|---|
+| `src/engine.js` | Motor del modelo (port del toolbox v0.3): zonas, ajuste por erosión, filas |
+| `src/app.js` | Interfaz: sliders, mapa, indicadores, escenarios, carga de predios |
+| `src/plantilla.html` | HTML y estilos, con las marcas donde se insertan motor, datos y app |
+| `datos/` | Predios de ejemplo (JSON de `preparar_datos_app.py`) |
+| `build.py` | Arma el HTML de un solo archivo |
+| `tests/test_motor.js` | Prueba de regresión del motor contra resultados de referencia |
+
+```bash
+python build.py                     # regenera index.html con el ejemplo Cerro Las Espinas
+python build.py --datos datos/otro.json --salida otro.html
+node tests/test_motor.js            # tiene que dar "✓ Los 8 casos coinciden con la referencia"
+```
+
+Si un cambio modifica los resultados a propósito, regenerar la referencia con `node tests/test_motor.js --generar` y explicar el cambio en el commit.
