@@ -489,14 +489,32 @@ details.fld[open]{gap:12px}
     for (let k = 0; k < N; k++) s[k] = signo * g.dem[k];
     // priority-flood con épsilon (Barnes et al. 2014) para que toda celda drene
     const filled = new Float64Array(s), done = new Uint8Array(N);
-    const heap = []; // [z,k]
-    const push = (z, k) => { heap.push([z, k]); let c = heap.length - 1; while (c > 0) { const p = (c - 1) >> 1; if (heap[p][0] <= heap[c][0]) break; [heap[p], heap[c]] = [heap[c], heap[p]]; c = p; } };
-    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === c) break; [heap[m], heap[c]] = [heap[c], heap[m]]; c = m; } } return top; };
+    // montículo binario con arreglos tipados (misma lógica que la versión con [z, k], sin crear objetos)
+    const hz = new Float64Array(N), hk = new Int32Array(N); let hn = 0;
+    const push = (z, k) => {
+      let c = hn++; hz[c] = z; hk[c] = k;
+      while (c > 0) { const p = (c - 1) >> 1; if (hz[p] <= hz[c]) break; const tz = hz[p], tk = hk[p]; hz[p] = hz[c]; hk[p] = hk[c]; hz[c] = tz; hk[c] = tk; c = p; }
+    };
+    let popZ = 0;
+    const pop = () => {
+      const k = hk[0]; popZ = hz[0]; hn--;
+      if (hn) {
+        hz[0] = hz[hn]; hk[0] = hk[hn]; let c = 0;
+        for (;;) {
+          const l = 2 * c + 1, r = l + 1; let m = c;
+          if (l < hn && hz[l] < hz[m]) m = l; if (r < hn && hz[r] < hz[m]) m = r; if (m === c) break;
+          const tz = hz[m], tk = hk[m]; hz[m] = hz[c]; hk[m] = hk[c]; hz[c] = tz; hk[c] = tk; c = m;
+        }
+      }
+      return k;
+    };
     for (let i = 0; i < nx; i++) { for (const j of [0, ny - 1]) { const k = j * nx + i; if (!done[k]) { done[k] = 1; push(filled[k], k); } } }
     for (let j = 0; j < ny; j++) { for (const i of [0, nx - 1]) { const k = j * nx + i; if (!done[k]) { done[k] = 1; push(filled[k], k); } } }
     const DI = [1, 1, 0, -1, -1, -1, 0, 1], DJ = [0, 1, 1, 1, 0, -1, -1, -1];
-    while (heap.length) {
-      const [z, k] = pop(); const i = k % nx, j = (k - i) / nx;
+    // el orden de salida del montículo es no decreciente en 'filled': al revés sirve para acumular
+    const order = new Int32Array(N); let no = 0;
+    while (hn) {
+      const k = pop(), z = popZ; order[no++] = k; const i = k % nx, j = (k - i) / nx;
       for (let d = 0; d < 8; d++) {
         const ii = i + DI[d], jj = j + DJ[d];
         if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
@@ -519,9 +537,9 @@ details.fld[open]{gap:12px}
       }
       down[k] = bk;
     }
-    const order = Array.from({ length: N }, (_, k) => k).sort((a, b) => filled[b] - filled[a]);
+    // acumulación de aguas arriba hacia abajo (las celdas con igual 'filled' nunca drenan entre sí)
     const acc = new Float32Array(N).fill(1);
-    for (const k of order) if (down[k] >= 0) acc[down[k]] += acc[k];
+    for (let q = no - 1; q >= 0; q--) { const k = order[q]; if (down[k] >= 0) acc[down[k]] += acc[k]; }
     const thr = (umbralHa * 1e4) / (cell * cell);
     const lab = new Int32Array(N);
     for (let k = 0; k < N; k++) if (acc[k] > thr && inPredio[k]) lab[k] = 1;
@@ -560,12 +578,63 @@ details.fld[open]{gap:12px}
     return out;
   }
 
+  // Paridad de cruces por fila (regla par-impar) en los centros de celda: da exactamente el mismo
+  // resultado que pointInPoly() celda por celda, pero cuesta O(celdas + bordes) en vez de O(celdas × vértices).
+  // cb(k) se llama para cada celda adentro del conjunto de anillos (XOR entre anillos).
+  function scanAnillos(g, rings, cb) {
+    const { nx, ny } = g;
+    let ymin = Infinity, ymax = -Infinity;
+    for (const r of rings) for (const v of r) { if (v[1] < ymin) ymin = v[1]; if (v[1] > ymax) ymax = v[1]; }
+    if (!(ymax > ymin)) return;
+    const jA = Math.max(0, Math.floor(ny - 0.5 - ymax / g.cell) - 1), jB = Math.min(ny - 1, Math.ceil(ny - 0.5 - ymin / g.cell) + 1);
+    const xs = [];
+    for (let j = jA; j <= jB; j++) {
+      const y = g.cy(j); xs.length = 0;
+      for (const ring of rings)
+        for (let i = 0, q = ring.length - 1; i < ring.length; q = i++) {
+          const xi = ring[i][0], yi = ring[i][1], xj = ring[q][0], yj = ring[q][1];
+          if ((yi > y) !== (yj > y)) xs.push(((xj - xi) * (y - yi)) / (yj - yi) + xi);
+        }
+      if (!xs.length) continue;
+      xs.sort((a, b) => a - b);
+      // una celda está adentro si la cantidad de cruces a su derecha (x < xc) es impar
+      let p = 0; const n = xs.length;
+      const i0 = Math.max(0, Math.floor(xs[0] / g.cell - 0.5)), i1 = Math.min(nx - 1, Math.ceil(xs[n - 1] / g.cell - 0.5));
+      for (let i = i0; i <= i1; i++) {
+        const x = g.cx(i);
+        while (p < n && xs[p] <= x) p++;
+        if ((n - p) & 1) cb(j * nx + i);
+      }
+    }
+  }
+  // Recorre las celdas que pueden estar a menos de D del segmento (caja del segmento + D)
+  function celdasCerca(g, ax, ay, bx, by, D, cb) {
+    const { nx, ny, cell } = g;
+    const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - D) / cell - 0.5)), i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, bx) + D) / cell - 0.5));
+    const j0 = Math.max(0, Math.floor(ny - 0.5 - (Math.max(ay, by) + D) / cell)), j1 = Math.min(ny - 1, Math.ceil(ny - 0.5 - (Math.min(ay, by) - D) / cell));
+    for (let j = j0; j <= j1; j++) { const y = g.cy(j); for (let i = i0; i <= i1; i++) cb(j * nx + i, g.cx(i), y); }
+  }
+  // Distancia a los cursos de agua, exacta hasta dmax (más lejos queda en 1e9)
+  function distanciaCursos(g, inPredio, dmax) {
+    const d = new Float32Array(g.N).fill(1e9);
+    for (const l of g.cursos) for (let p = 0; p < l.length - 1; p++) {
+      const ax = l[p][0], ay = l[p][1], bx = l[p + 1][0], by = l[p + 1][1];
+      celdasCerca(g, ax, ay, bx, by, dmax, (k, x, y) => {
+        if (!inPredio[k]) return;
+        const v = distSeg(x, y, ax, ay, bx, by); if (v < d[k]) d[k] = v;
+      });
+    }
+    for (let k = 0; k < g.N; k++) if (d[k] >= dmax) d[k] = 1e9;
+    return d;
+  }
+  const DIST_CURSO_MAX_M = 60; // el retiro a cursos de los sliders llega a 30 m
+
   function prepararEstatico(g, cfg) {
     const { nx, ny, N } = g;
     const rings = g.predio;
     const inside = (x, y) => { let c = false; for (const r of rings) if (pointInPoly(x, y, r)) c = !c; return c; };
     const inPredio = new Uint8Array(N);
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (inside(g.cx(i), g.cy(j))) inPredio[j * nx + i] = 1;
+    scanAnillos(g, rings, (k) => { inPredio[k] = 1; });
     // bordes del predio: tipo LINDERO / LINDERO_SUR por azimut de la normal exterior.
     // Los linderos internos entre padrones propios (adentro de ambos lados) no generan retiro.
     const segs = [];
@@ -581,21 +650,21 @@ details.fld[open]{gap:12px}
       const sur = Math.abs(az - 180) <= cfg.tolerancia_sur_deg;
       segs.push({ ax, ay, bx, by, az, tipo: sur ? "LINDERO_SUR" : "LINDERO", dist: sur ? cfg.retiro_lindero_sur : cfg.retiro_lindero });
     }
-    const exLind = new Uint8Array(N), dCurso = new Float32Array(N).fill(1e9), exNat = new Uint8Array(N);
-    const nat = g.nativo;
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      const k = j * nx + i; if (!inPredio[k]) continue;
-      const x = g.cx(i), y = g.cy(j);
-      for (const s of segs) if (distSeg(x, y, s.ax, s.ay, s.bx, s.by) < s.dist) { exLind[k] = 1; break; }
-      let dm = 1e9;
-      for (const l of g.cursos) for (let p = 0; p < l.length - 1; p++) {
-        const d = distSeg(x, y, l[p][0], l[p][1], l[p + 1][0], l[p + 1][1]); if (d < dm) dm = d;
-      }
-      dCurso[k] = dm;
-      for (const r of nat) {
-        if (pointInPoly(x, y, r)) { exNat[k] = 1; break; }
-        for (let p = 0; p < r.length - 1; p++) if (distSeg(x, y, r[p][0], r[p][1], r[p + 1][0], r[p + 1][1]) < cfg.retiro_bosque_nativo) { exNat[k] = 1; break; }
-        if (exNat[k]) break;
+    // Retiros: cada segmento marca solo las celdas cercanas (antes: cada celda contra todos los segmentos)
+    const exLind = new Uint8Array(N), exNat = new Uint8Array(N);
+    for (const s of segs) celdasCerca(g, s.ax, s.ay, s.bx, s.by, s.dist, (k, x, y) => {
+      if (inPredio[k] && !exLind[k] && distSeg(x, y, s.ax, s.ay, s.bx, s.by) < s.dist) exLind[k] = 1;
+    });
+    const dCursoMax = Math.max(DIST_CURSO_MAX_M, cfg.retiro_agua);
+    const dCurso = distanciaCursos(g, inPredio, dCursoMax);
+    const dn = cfg.retiro_bosque_nativo;
+    for (const r of g.nativo) {
+      scanAnillos(g, [r], (k) => { if (inPredio[k]) exNat[k] = 1; });
+      for (let p = 0; p < r.length - 1; p++) {
+        const ax = r[p][0], ay = r[p][1], bx = r[p + 1][0], by = r[p + 1][1];
+        celdasCerca(g, ax, ay, bx, by, dn, (k, x, y) => {
+          if (inPredio[k] && !exNat[k] && distSeg(x, y, ax, ay, bx, by) < dn) exNat[k] = 1;
+        });
       }
     }
     const div = redFlujo(g, inPredio, -1, cfg.umbral_divisoria_ha, cfg.largo_min_linea_m);
@@ -615,7 +684,7 @@ details.fld[open]{gap:12px}
     }
     for (let k = 0; k < N; k++) if (!inPredio[k]) { exDiv[k] = 0; dDren[k] = 1e9; }
     let nP = 0; for (let k = 0; k < N; k++) nP += inPredio[k];
-    return { inPredio, segs, exLind, dCurso, exNat, div, exDiv, dren, dDren, hayHidro, A_predio: nP * g.cell * g.cell, A_predio_cells: nP * g.cell * g.cell };
+    return { inPredio, segs, exLind, dCurso, dCursoMax, exNat, div, exDiv, dren, dDren, hayHidro, A_predio: nP * g.cell * g.cell, A_predio_cells: nP * g.cell * g.cell };
   }
 
   // ------------------------------------------------------------------ fusión (port exacto de fusionar())
@@ -881,11 +950,17 @@ details.fld[open]{gap:12px}
     optimizar_azimut: true, rango_optimizacion_deg: 30, paso_optimizacion_deg: 2, distancia_plantas_m: 2,
   };
 
+  // Parámetros que usa la etapa 1 (zonificar). Si se agrega uno, sumarlo acá.
+  const CLAVES_ZONAS = ["suavizado_celdas", "pend_max_pct", "retiro_agua", "buffer_drenaje_m", "area_min_subbloque_ha",
+    "max_cuadro_ha", "ancho_cortafuego_m", "pend_plana_pct", "delta_theta_deg", "suavizado_bordes_m"];
+  const MAX_CACHE_ZONAS = 6; // el barrido usa 5 posiciones de relieve
+
   class Modelo {
     constructor(D) {
       this.g = new Grid(D);
       this.st = prepararEstatico(this.g, DEFAULTS);
       this.cacheRel = new Map();
+      this.cacheZonas = new Map();
     }
     relieve(n) {
       if (!this.cacheRel.has(n)) {
@@ -894,10 +969,13 @@ details.fld[open]{gap:12px}
       }
       return this.cacheRel.get(n);
     }
-    run(params, progress) {
-      const t0 = Date.now();
-      const p = Object.assign({}, DEFAULTS, params), g = this.g, st = this.st, N = g.N, c2 = g.cell * g.cell;
-      const prog = progress || (() => {});
+    // Etapa 1 (zonas por relieve). Solo depende de CLAVES_ZONAS: si se mueven los sliders de erosión,
+    // se reutiliza el resultado guardado y se rehacen solo las etapas 2 y 3.
+    zonificar(p, prog) {
+      const clave = CLAVES_ZONAS.map((k) => p[k]).join("|");
+      const hit = this.cacheZonas.get(clave);
+      if (hit) { this.cacheZonas.delete(clave); this.cacheZonas.set(clave, hit); return hit; }
+      const g = this.g, st = this.st, N = g.N, c2 = g.cell * g.cell;
       prog("Relieve");
       const { slope, asp } = this.relieve(p.suavizado_celdas);
       // --- exclusiones
@@ -989,11 +1067,6 @@ details.fld[open]{gap:12px}
       // zonas (grupos, pueden ser multiparte como en el Dissolve MULTI_PART)
       const zonasMap = new Map();
       for (let k = 0; k < N; k++) { const z = label[k]; if (!z) continue; if (!zonasMap.has(z)) zonasMap.set(z, []); zonasMap.get(z).push(k); }
-      const M = { g, label, uid: 1, cache: new Map(), cortes: [], nEval: 0 };
-      M.crit = { d: 5, ventana: p.ventana_control_m, factor: p.factor_pend_fila, tope: p.tope_pend_fila_pct, tol_salida_pct: p.tolerancia_salida_pct,
-        dist_salida: p.dist_salida_m, tramo_min: p.tramo_min_m, piso: p.piso_pend_fila_pct, planicie: p.pend_planicie_pct };
-      M.aj = { sep: p.sep_prueba_m, objetivo: p.objetivo_pct_riesgo, mejora: p.mejora_min_pct / 100, max_niv: p.max_niveles_division,
-        amin: p.area_min_ha * 1e4, rango: p.rango_azimut_deg };
       const zonas = [];
       let zn = 0;
       for (const [z, cells] of zonasMap) {
@@ -1001,8 +1074,27 @@ details.fld[open]{gap:12px}
         if (gr.flat) { const pts = cells.map((k) => { const i = k % g.nx, j = (k - i) / g.nx; return [g.cx(i), g.cy(j)]; }); az = ejeLargo(pts); clase = "PLANO"; }
         else { az = angAxial(gr.S, gr.C); clase = "LADERA"; }
         let sl = 0; for (const k of cells) sl += slope[k];
-        zonas.push({ id: ++zn, zid: z, clase, az, pend: sl / cells.length, P: makePiece(M, z, [], cells) });
+        zonas.push({ id: ++zn, zid: z, clase, az, pend: sl / cells.length, cells: Int32Array.from(cells) }); // arreglo tipado: menos memoria en la caché
       }
+      const res = { label, zonas, excl, A, A_descarte, A_descSeg };
+      this.cacheZonas.set(clave, res);
+      while (this.cacheZonas.size > MAX_CACHE_ZONAS) this.cacheZonas.delete(this.cacheZonas.keys().next().value);
+      return res;
+    }
+    run(params, progress) {
+      const t0 = Date.now();
+      const p = Object.assign({}, DEFAULTS, params), g = this.g, st = this.st, N = g.N, c2 = g.cell * g.cell;
+      if (p.retiro_agua > st.dCursoMax) { st.dCursoMax = 2 * p.retiro_agua; st.dCurso = distanciaCursos(g, st.inPredio, st.dCursoMax); }
+      const prog = progress || (() => {});
+      const S1 = this.zonificar(p, prog);
+      const { label, A, A_descarte, A_descSeg } = S1;
+      const excl = S1.excl.slice(); // copia: el resultado se transfiere al hilo principal y el original queda guardado
+      const M = { g, label, uid: 1, cache: new Map(), cortes: [], nEval: 0 };
+      M.crit = { d: 5, ventana: p.ventana_control_m, factor: p.factor_pend_fila, tope: p.tope_pend_fila_pct, tol_salida_pct: p.tolerancia_salida_pct,
+        dist_salida: p.dist_salida_m, tramo_min: p.tramo_min_m, piso: p.piso_pend_fila_pct, planicie: p.pend_planicie_pct };
+      M.aj = { sep: p.sep_prueba_m, objetivo: p.objetivo_pct_riesgo, mejora: p.mejora_min_pct / 100, max_niv: p.max_niveles_division,
+        amin: p.area_min_ha * 1e4, rango: p.rango_azimut_deg };
+      const zonas = S1.zonas.map((z) => ({ id: z.id, zid: z.zid, clase: z.clase, az: z.az, pend: z.pend, P: makePiece(M, z.zid, [], z.cells) }));
       // --- 2. ajuste por erosión
       prog("Ajuste por erosión");
       const piezasF = []; let Lt0 = 0, Lr0 = 0, Lt1 = 0, Lr1 = 0;
@@ -1087,18 +1179,30 @@ details.fld[open]{gap:12px}
     }
     return out;
   }
+  // Curvas de nivel (marching squares). Una sola pasada por celda: cada celda solo prueba los niveles
+  // entre su cota mínima y máxima (antes se recorría la grilla entera una vez por nivel).
   function curvas(g, eq) {
     const z = boxMean(g, g.dem, 5), segs = [], { nx, ny } = g;
     let zmin = 1e9, zmax = -1e9; for (const v of z) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; }
+    const levs = [], major = [];
     for (let lev = Math.ceil(zmin / eq) * eq; lev <= zmax; lev += eq) {
-      const major = Math.abs(lev / (eq * 5) - Math.round(lev / (eq * 5))) < 1e-6;
-      for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
-        const a = z[j * nx + i], b = z[j * nx + i + 1], c = z[(j + 1) * nx + i + 1], d = z[(j + 1) * nx + i];
-        const x0 = g.cx(i), x1 = g.cx(i + 1), y0 = g.cy(j), y1 = g.cy(j + 1), pts = [];
-        const e = (va, vb, pa, pb) => { if ((va < lev) !== (vb < lev)) { const t = (lev - va) / (vb - va); pts.push([pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t]); } };
-        e(a, b, [x0, y0], [x1, y0]); e(b, c, [x1, y0], [x1, y1]); e(c, d, [x1, y1], [x0, y1]); e(d, a, [x0, y1], [x0, y0]);
-        if (pts.length >= 2) segs.push([pts[0][0], pts[0][1], pts[1][0], pts[1][1], major ? 1 : 0, lev]);
-        if (pts.length === 4) segs.push([pts[2][0], pts[2][1], pts[3][0], pts[3][1], major ? 1 : 0, lev]);
+      levs.push(lev); major.push(Math.abs(lev / (eq * 5) - Math.round(lev / (eq * 5))) < 1e-6 ? 1 : 0);
+    }
+    const nL = levs.length, pts = [];
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = z[j * nx + i], b = z[j * nx + i + 1], c = z[(j + 1) * nx + i + 1], d = z[(j + 1) * nx + i];
+      const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
+      // primer nivel > lo (un nivel <= lo o > hi no corta ningún lado de la celda)
+      let q0 = 0, q1 = nL;
+      while (q0 < q1) { const m = (q0 + q1) >> 1; if (levs[m] > lo) q1 = m; else q0 = m + 1; }
+      if (q0 >= nL || levs[q0] > hi) continue;
+      const x0 = g.cx(i), x1 = g.cx(i + 1), y0 = g.cy(j), y1 = g.cy(j + 1);
+      for (let q = q0; q < nL && levs[q] <= hi; q++) {
+        const lev = levs[q]; pts.length = 0;
+        const e = (va, vb, pax, pay, pbx, pby) => { if ((va < lev) !== (vb < lev)) { const t = (lev - va) / (vb - va); pts.push(pax + (pbx - pax) * t, pay + (pby - pay) * t); } };
+        e(a, b, x0, y0, x1, y0); e(b, c, x1, y0, x1, y1); e(c, d, x1, y1, x0, y1); e(d, a, x0, y1, x0, y0);
+        if (pts.length >= 4) segs.push([pts[0], pts[1], pts[2], pts[3], major[q], lev]);
+        if (pts.length === 8) segs.push([pts[4], pts[5], pts[6], pts[7], major[q], lev]);
       }
     }
     return segs;
@@ -1206,6 +1310,7 @@ onmessage=(e)=>{
   if(m.type==='init'){
     try{
       modelo=new AEPEngine.Modelo(m.data); const g=modelo.g;
+      if(m.soloModelo){ postMessage({type:'listo'}); return; }   // hilo del barrido: no hace falta sombreado ni curvas
       const hs=AEPEngine.hillshade(g); const cv=AEPEngine.curvas(g,1); const C=new Float32Array(cv.length*5);
       cv.forEach((s,i)=>{C[i*5]=s[0];C[i*5+1]=s[1];C[i*5+2]=s[2];C[i*5+3]=s[3];C[i*5+4]=s[4];});
       postMessage({type:'init',nx:g.nx,ny:g.ny,cell:g.cell,hs,curvas:C,inPredio:modelo.st.inPredio,predio:g.predio,nativo:g.nativo,cursos:g.cursos,nombre:g.meta.nombre,A_predio:modelo.st.A_predio,hayHidro:modelo.st.hayHidro});
@@ -1217,11 +1322,29 @@ onmessage=(e)=>{
   else if(m.type==='cancelSweep'){ queue=queue.filter(q=>q.type!=='sweep'); }
   pump();
 };`;
-let worker = null, runId = 0, lastShown = 0, timer = null;
+let worker = null, runId = 0, lastShown = 0, timer = null, datosPredio = null, workerURL = null;
+// Hilos extra para el barrido de combinaciones: corren en paralelo con el hilo principal del motor,
+// así mover un slider no espera a que termine el barrido. En celulares se usan menos por memoria.
+let pool = [];
+const POOL_MAX = Math.max(1, Math.min((navigator.hardwareConcurrency || 2) - 1, navigator.maxTouchPoints > 0 ? 2 : 3));
+function nuevoWorker() {
+  if (!workerURL) workerURL = URL.createObjectURL(new Blob([document.getElementById("engine-src").textContent + "\n" + WORKER_GLUE], { type: "text/javascript" }));
+  return new Worker(workerURL);
+}
+function cerrarPool() { for (const w of pool) w.terminate(); pool = []; }
+function asegurarPool() {
+  while (pool.length < POOL_MAX) {
+    const w = nuevoWorker();
+    w.onmessage = onWorker;
+    w.onerror = (e) => setStatus("Error en el motor: " + (e.message || "desconocido"), false);
+    w.postMessage({ type: "init", data: datosPredio, soloModelo: true });
+    pool.push(w);
+  }
+}
 function startWorker(data) {
   if (worker) worker.terminate();
-  const src = document.getElementById("engine-src").textContent + "\n" + WORKER_GLUE;
-  worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+  cerrarPool(); datosPredio = data;
+  worker = nuevoWorker();
   worker.onmessage = onWorker;
   worker.onerror = (e) => setStatus("Error en el motor: " + (e.message || "desconocido"), false);
   setStatus("Preparando el terreno…", true);
@@ -1243,6 +1366,7 @@ const SCN_COLORS = ["#7a4fa0", "#c07a12", "#1f8a8a", "#a63d5a", "#4b6b2a"];
 function onWorker(e) {
   const m = e.data;
   if (m.type === "error") { setStatus(m.msg, false); return; }
+  if (m.type === "listo") return;
   if (m.type === "init") {
     G = m; userMoved = false; buildStaticLayers(); fitView(); showParams(); document.getElementById("predioName").textContent = `${m.nombre} · ${n1(m.A_predio / 1e4, 2)} ha`;
     BASE = null; schedule(0); return;
@@ -1556,12 +1680,18 @@ function renderCompare() {
 }
 // barrido de combinaciones
 document.getElementById("sweepBtn").addEventListener("click", () => {
-  if (!G) return; sweepId++; sweep.clear(); worker.postMessage({ type: "cancelSweep" });
+  if (!G) return; sweepId++; sweep.clear();
+  asegurarPool(); for (const w of pool) w.postMessage({ type: "cancelSweep" });
   const btn = document.getElementById("sweepBtn"); btn.disabled = true; btn.textContent = "Explorando 0/25…";
-  for (const a of [0, 25, 50, 75, 100]) for (const c of [0, 25, 50, 75, 100]) {
-    const pos = { ...state.pos, relieve: a, correccion: c };
-    worker.postMessage({ type: "sweep", id: sweepId, key: a + "|" + c, pos, params: paramsFrom(pos) });
-  }
+  // cada posición de relieve va entera a un mismo hilo: las zonas se calculan una vez y se reutilizan
+  // para las 5 posiciones de corrección
+  [0, 25, 50, 75, 100].forEach((a, ia) => {
+    const w = pool[ia % pool.length];
+    for (const c of [0, 25, 50, 75, 100]) {
+      const pos = { ...state.pos, relieve: a, correccion: c };
+      w.postMessage({ type: "sweep", id: sweepId, key: a + "|" + c, pos, params: paramsFrom(pos) });
+    }
+  });
   renderTrade();
 });
 function renderTrade() {
